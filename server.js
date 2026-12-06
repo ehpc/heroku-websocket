@@ -2,7 +2,7 @@ import express from 'express';
 import session from 'express-session';
 import sessionFileStore from 'session-file-store';
 import ws from 'ws';
-import hbs from 'hbs';
+import { engine } from 'express-handlebars';
 import './misc/env.js';
 import './misc/db.js';
 import indexRouter from './routes/chat.js';
@@ -17,12 +17,13 @@ const logger = console;
 const app = express();
 const FileStore = sessionFileStore(session);
 
+app.engine('hbs', engine({
+  extname: '.hbs',
+  defaultLayout: 'layout',
+  layoutsDir: 'views',
+  partialsDir: 'views',
+}));
 app.set('view engine', 'hbs');
-hbs.registerPartials('views', (err) => {
-  if (err) {
-    logger.error('Ошибка подключения partials', err);
-  }
-});
 
 app.set('session cookie name', 'sid');
 
