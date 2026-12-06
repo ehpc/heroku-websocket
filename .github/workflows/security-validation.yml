@@ -1,0 +1,93 @@
+name: Security validation
+on:
+  pull_request:
+  push:
+    branches: [master, security/compatible-locks]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mongo:
+        image: mongo:6
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      DB_URL: mongodb://127.0.0.1:27017/security_test
+      SESSION_SECRET: local-test-only-not-a-real-secret
+      SALT_ROUNDS: '4'
+      NODE_ENV: test
+      PORT: '3456'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /package-lock.json
+            /.eslintrc.cjs
+            /server.js
+            /middlewares/
+            /misc/
+            /models/
+            /routes/
+            /views/
+            /public/auth.js
+            /public/chat.js
+            /public/socket.js
+            /test/security-browser.mjs
+            /test/security-smoke.mjs
+      - name: Materialize public helper with isolated CatAPI fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "/repos/${GITHUB_REPOSITORY}/contents/public/utils.js?ref=${GITHUB_SHA}" --jq '
+            .content | @base64d | . as $source |
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" as $key |
+            "(?i)(api[-_]?key|x-api-key|catapi)" as $marker |
+            [$source | split("\n")[] | select(test($marker) and test($key))] as $matches |
+            if ($matches | length) != 1 or ([$source | scan($key)] | length) != 1 then
+              error("Expected exactly one CatAPI credential-shaped literal")
+            else
+              $source | split("\n") | map(if test($marker) then gsub($key; "00000000-0000-4000-8000-000000000000") else . end) | join("\n")
+            end' > public/utils.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked native and JavaScript dependencies
+        run: npm ci
+      - name: Check all severity advisories
+        run: npm audit
+      - name: Check lint cache consumer twice
+        run: |
+          ./node_modules/.bin/eslint --cache --cache-location "$RUNNER_TEMP/eslint-cache" misc/db.js
+          ./node_modules/.bin/eslint --cache --cache-location "$RUNNER_TEMP/eslint-cache" misc/db.js
+      - name: Install isolated browser harness
+        run: npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.64.1
+      - name: Exercise real authentication, rendering and WebSocket flows
+        run: |
+          setsid npm run dev > "$RUNNER_TEMP/server.log" 2>&1 &
+          app=$!
+          trap 'status=$?; if [ "$status" -ne 0 ]; then cat "$RUNNER_TEMP/server.log"; fi; kill -TERM -- "-$app" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do curl --fail --silent http://127.0.0.1:3456/signin > /dev/null && break; sleep 0.5; done
+          curl --fail --silent http://127.0.0.1:3456/signin > /dev/null
+          node test/security-smoke.mjs
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node test/security-browser.mjs
+          touch sessions/ignored-security.js
+          sleep 2
+          if grep -q 'restarting due to changes' "$RUNNER_TEMP/server.log"; then cat "$RUNNER_TEMP/server.log"; exit 1; fi
+          touch server.js
+          for i in $(seq 1 40); do grep -q 'restarting due to changes' "$RUNNER_TEMP/server.log" && break; sleep 0.5; done
+          grep -q 'restarting due to changes' "$RUNNER_TEMP/server.log"
+          for i in $(seq 1 60); do curl --fail --silent http://127.0.0.1:3456/signin > /dev/null && exit 0; sleep 0.5; done
+          cat "$RUNNER_TEMP/server.log"
+          exit 1
