@@ -42,6 +42,9 @@
   "overrides": {
     "nodemon": {
       "minimatch": "^11.0.8"
+    },
+    "file-entry-cache": {
+      "flat-cache": "^4.0.1"
     }
   }
 }
