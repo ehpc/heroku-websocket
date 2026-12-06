@@ -29,6 +29,37 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /package-lock.json
+            /.eslintrc.cjs
+            /server.js
+            /middlewares/
+            /misc/
+            /models/
+            /routes/
+            /views/
+            /public/auth.js
+            /public/chat.js
+            /public/socket.js
+            /test/security-browser.mjs
+            /test/security-smoke.mjs
+      - name: Materialize public helper with isolated CatAPI fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "/repos/${GITHUB_REPOSITORY}/contents/public/utils.js?ref=${GITHUB_SHA}" --jq '
+            .content | @base64d | . as $source |
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" as $key |
+            "(?i)(api[-_]?key|x-api-key|catapi)" as $marker |
+            [$source | split("\n")[] | select(test($marker) and test($key))] as $matches |
+            if ($matches | length) != 1 or ([$source | scan($key)] | length) != 1 then
+              error("Expected exactly one CatAPI credential-shaped literal")
+            else
+              $source | split("\n") | map(if test($marker) then gsub($key; "00000000-0000-4000-8000-000000000000") else . end) | join("\n")
+            end' > public/utils.js
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
