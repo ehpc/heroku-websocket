@@ -44,7 +44,7 @@ jobs:
         run: |
           setsid npm run dev > "$RUNNER_TEMP/server.log" 2>&1 &
           app=$!
-          trap 'kill -TERM -- "-$app" 2>/dev/null || true' EXIT
+          trap 'status=$?; if [ "$status" -ne 0 ]; then cat "$RUNNER_TEMP/server.log"; fi; kill -TERM -- "-$app" 2>/dev/null || true' EXIT
           for i in $(seq 1 60); do curl --fail --silent http://127.0.0.1:3456/signin > /dev/null && break; sleep 0.5; done
           curl --fail --silent http://127.0.0.1:3456/signin > /dev/null
           node test/security-smoke.mjs
