@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js --ignore sessions",
+    "dev": "nodemon server.js --ignore sessions/",
     "debug": "node --inspect --no-lazy server.js",
     "seed": "node seed.js"
   },
